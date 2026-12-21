@@ -267,6 +267,7 @@
             <p class="room-code-label" id="roomCodeLabel">部屋コード</p>
             <p class="room-code" id="roomCodeText">------</p>
             <p class="hint" id="roleHint" style="text-align:center"></p>
+            <p class="hint" id="connStatus" style="text-align:center" aria-live="polite"></p>
 
             <div class="invite-box" id="inviteBox">
               <label class="field" for="inviteLink">友達への参加リンク</label>
@@ -312,7 +313,7 @@
         <section class="guide" aria-label="GitHub Pagesへの置き方">
           <div class="card">
             <h2>GitHub Pagesに置く手順（最初に一度だけ）</h2>
-            <p class="note">このページは <code>index.html</code> 1枚で完結しています。サーバー側のプログラムはなく、対戦はブラウザ同士が直接つながるWebRTC（PeerJS）で行います。部屋を作った人のタブがゲームマスターになります。</p>
+            <p class="note">このページは <code>index.html</code> 1枚で完結しています。サーバー側のプログラムはなく、対戦はブラウザ同士のWebRTC（PeerJS）で行います。直接つながらない回線では中継サーバー（TURN）経由、それでも駄目な場合は公開MQTTブローカー経由のフォールバック接続に自動で切り替わります。部屋を作った人のタブがゲームマスターになります。</p>
             <div class="download-row">
               <button class="btn indigo" id="downloadBtn" type="button">index.html をダウンロード</button>
               <p>ダウンロードしたファイルを、そのままGitHubのリポジトリに置いてください。</p>
@@ -329,7 +330,8 @@
                 <ul>
                   <li>Pythonもトンネルも不要で、公開URLは固定です。</li>
                   <li>部屋を作った人がタブを閉じると対局は終わります。対戦中は開いたままにしてください。</li>
-                  <li>接続の仲介にはPeerJSの無料サーバーを使います。回線環境（厳しいNATなど）によってはつながらない場合があります。そのときは別の回線で試してください。</li>
+                  <li>接続はまずブラウザ同士の直接接続（WebRTC）を試し、厳しいNATやUDPが使えない回線では中継サーバー（TURN、TCP/TLS 443含む）経由、それでもつながらない場合は公開MQTTブローカー経由のフォールバック接続に自動で切り替わります。フォールバック時は盤面のデータだけがブローカーを中継し、接続先は参加リンクに含まれる長いランダム秘密で守られます（部屋コードだけの参加ではフォールバックは使えません）。</li>
+                  <li>ホストとゲストは同じ版のページを使ってください（参加リンクは同じURLなので、通常は自動でそろいます）。つながらないときは、画面の接続状態表示を見て「再接続する」を押してください。</li>
                   <li>参加リンクを知っている人は誰でも参加・観戦できます。リンクは友達以外に広めないでください。</li>
                   <li>コードは公開されますが、個人情報や鍵は含まれていません。</li>
                 </ul>
@@ -352,7 +354,7 @@
         ["board", "statusText", "statusSub", "turnStone", "players", "chipBlack", "chipWhite",
          "chipSpectators", "spectatorCount", "lobbyCard", "roomCard", "createRoomBtn", "joinBtn",
          "localBtn", "roomCodeInput", "lobbyError", "roomCodeText", "roomCodeLabel", "roleHint",
-         "inviteBox", "inviteLink", "copyInviteBtn", "baseUrlBox", "baseUrlInput", "inviteHint",
+         "inviteBox", "inviteLink", "copyInviteBtn", "baseUrlBox", "baseUrlInput", "inviteHint", "connStatus",
          "rematchBtn", "rejoinBtn", "leaveBtn", "roomError", "downloadBtn", "toast"]
           .forEach(function (id) { els[id] = document.getElementById(id); });
 
@@ -365,14 +367,25 @@
         var lastMove = null;
         var myColor = 0; // 0=観戦/未定 1=黒 2=白
         var roomCode = "";
+        var roomSecret = ""; // フォールバック用トピックの秘密（参加リンクにのみ含める）
         var peer = null;
         var hostConn = null; // ゲスト側: ホストへの接続
-        var connections = {}; // ホスト側: peerId -> {conn, color}
-        var whiteConnected = false;
+        var connections = {}; // ホスト側: id -> {id, color, transport, conn|client, lastSeen}
+        var opponentConnected = false;
         var hostConnected = false;
         var remoteBlackOn = false;
         var remoteWhiteOn = false;
-        var joinTimer = null;
+        var joining = false;
+        var stateReceived = false;
+        var joinSession = 0;
+        var phaseTimer = null;
+        var helloTimer = null;
+        var sweepTimer = null;
+        var mqttHostClients = [];
+        var mqttGuest = null;
+        var guestClientId = "";
+        var transportLabel = "";
+        var connStatusText = "";
         var audioCtx = null;
 
         function emptyBoard() {
@@ -453,7 +466,7 @@
         function canPlayNow() {
           if (winner) return false;
           if (mode === "local") return true;
-          if (mode === "host") return turn === myColor && whiteConnected;
+          if (mode === "host") return turn === myColor && opponentConnected;
           if (mode === "guest") return turn === myColor && hostConnected;
           return false;
         }
@@ -493,7 +506,7 @@
           } else if (mode === "local") {
             main = colorName(turn) + "の番です";
             sub = "この画面で交互に置いてください";
-          } else if (mode === "host" && !whiteConnected) {
+          } else if (mode === "host" && !opponentConnected) {
             main = "友達の参加を待っています";
             sub = "参加リンクを送ってください。友達が入ると対局が始まります";
           } else if (mode === "guest" && !hostConnected) {
@@ -533,7 +546,8 @@
           }
 
           els.rematchBtn.hidden = !(winner && (mode === "host" || mode === "guest" || mode === "local") && myColor !== 0 || (winner && mode === "local"));
-          els.rejoinBtn.hidden = !(mode === "guest" && !hostConnected);
+          els.rejoinBtn.hidden = !(mode === "guest" && !hostConnected && !joining);
+          els.connStatus.textContent = connStatusText;
         }
 
         function toast(msg) {
@@ -600,8 +614,8 @@
             broadcast();
             render();
           } else if (mode === "guest") {
-            if (!canPlayNow() || !hostConn || !hostConn.open) return;
-            hostConn.send({ type: "move", x: x, y: y });
+            if (!canPlayNow()) return;
+            sendToHost({ type: "move", x: x, y: y });
           }
         }
 
@@ -630,7 +644,7 @@
           var base = normalizeBase(els.baseUrlInput.value) || defaultBase();
           els.baseUrlBox.hidden = !!defaultBase();
           if (base && roomCode) {
-            els.inviteLink.value = base + "?room=" + roomCode;
+            els.inviteLink.value = base + "?room=" + roomCode + (roomSecret ? "&k=" + roomSecret : "");
             els.copyInviteBtn.disabled = false;
           } else {
             els.inviteLink.value = "";
@@ -647,7 +661,7 @@
           els.inviteBox.hidden = mode !== "host";
           els.roleHint.textContent =
             mode === "host" ? "あなたはホストです。このタブが部屋を維持します" :
-            mode === "guest" ? (myColor === 0 ? "観戦者として参加しています" : "あなたは" + colorName(myColor) + "です") :
+            mode === "guest" ? (joining ? "ホストに接続しています" : myColor === 0 ? "観戦者として参加しています" : "あなたは" + colorName(myColor) + "です") :
             mode === "local" ? "黒から交互に置いてください" : "";
           updateInviteLink();
           render();
@@ -655,9 +669,10 @@
 
         function showLobby(errorMsg) {
           mode = "lobby";
-          myColor = 0; roomCode = "";
+          myColor = 0; roomCode = ""; roomSecret = "";
           board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
-          whiteConnected = false; hostConnected = false;
+          opponentConnected = false; hostConnected = false;
+          joining = false; stateReceived = false; connStatusText = "";
           els.lobbyCard.hidden = false;
           els.roomCard.hidden = true;
           els.createRoomBtn.disabled = false;
@@ -670,20 +685,218 @@
           render();
         }
 
+        function setConnStatus(text) {
+          connStatusText = text;
+          els.connStatus.textContent = text;
+        }
+
         function teardownPeer() {
-          clearTimeout(joinTimer);
+          clearTimeout(phaseTimer); phaseTimer = null;
+          clearInterval(helloTimer); helloTimer = null;
+          clearInterval(sweepTimer); sweepTimer = null;
           Object.keys(connections).forEach(function (id) {
-            try { connections[id].conn.close(); } catch (e) {}
+            var entry = connections[id];
+            if (entry.transport === "webrtc" && entry.conn) { try { entry.conn.close(); } catch (e) {} }
           });
           connections = {};
+          opponentConnected = false;
           if (hostConn) { try { hostConn.close(); } catch (e) {} hostConn = null; }
           if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+          mqttHostClients.forEach(function (c) { c.close(); });
+          mqttHostClients = [];
+          if (mqttGuest) { mqttGuest.close(); mqttGuest = null; }
         }
 
         function peerUnavailable() {
           return typeof window.Peer === "undefined";
         }
         var PEER_LOAD_ERROR = "接続用ライブラリ（PeerJS）を読み込めませんでした。ネットワークを確認して、ページを再読み込みしてください。";
+
+        // ---- ICE設定 ----
+        // PeerJS標準のTURNはUDP 3478のみで、UDPが塞がれた回線（厳しいNAT・
+        // 企業/検証環境のプロキシ等）では直接接続も中継も全滅する。
+        // TCP/TLS 443で使えるTURNを含め、複数経路を用意する。
+        function peerOptions(relayOnly) {
+          return {
+            debug: 0,
+            config: {
+              iceServers: [
+                { urls: "stun:stun.l.google.com:19302" },
+                { urls: "stun:stun.cloudflare.com:3478" },
+                { urls: "stun:openrelay.metered.ca:80" },
+                {
+                  urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"],
+                  username: "peerjs", credential: "peerjsp"
+                },
+                {
+                  urls: [
+                    "turn:openrelay.metered.ca:80",
+                    "turn:openrelay.metered.ca:443",
+                    "turn:openrelay.metered.ca:80?transport=tcp",
+                    "turn:openrelay.metered.ca:443?transport=tcp",
+                    "turns:openrelay.metered.ca:443?transport=tcp"
+                  ],
+                  username: "openrelayproject", credential: "openrelayproject"
+                }
+              ],
+              iceCandidatePoolSize: 4,
+              bundlePolicy: "max-bundle",
+              rtcpMuxPolicy: "require",
+              iceTransportPolicy: relayOnly ? "relay" : "all",
+              sdpSemantics: "unified-plan"
+            }
+          };
+        }
+
+        // ---- MQTTフォールバック（WebSocket経由の中継） ----
+        // WebRTCがどうしても通らない回線向けの最終手段。盤面データだけを
+        // 公開ブローカー経由でやり取りする（部屋コードを知る人だけが参加できる点は同じ）。
+        var MQTT_BROKERS = [
+          "wss://mqtt.eclipseprojects.io:443/mqtt",
+          "wss://broker.emqx.io:8084/mqtt"
+        ];
+        // 部屋コードだけでは列挙できてしまうため、参加リンクにだけ含める
+        // 長いランダム秘密をトピックに含める
+        function topicToHost() { return "gomoku-online-v2/" + roomCode + "/" + roomSecret + "/to-host"; }
+        function topicToGuests() { return "gomoku-online-v2/" + roomCode + "/" + roomSecret + "/to-guests"; }
+        function makeSecret() {
+          var s = "";
+          for (var i = 0; i < 24; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+          return s;
+        }
+        function makeClientId() {
+          var s = "";
+          for (var i = 0; i < 14; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+          return "gomoku-" + s;
+        }
+
+        // 最小限のMQTT 3.1.1クライアント（QoS 0、自動再接続つき）
+        function mqttConnect(url, clientId, onMessage, onReady, onDrop) {
+          var client = { connected: false, closed: false, subs: [], queue: [] };
+          var ws = null, buffer = new Uint8Array(0), packetId = 1;
+          var pingTimer = null, reconnectTimer = null, delay = 1500;
+          var enc = new TextEncoder(), dec = new TextDecoder();
+
+          function encodeStr(str) {
+            var b = enc.encode(str);
+            var out = new Uint8Array(2 + b.length);
+            out[0] = (b.length >> 8) & 255; out[1] = b.length & 255;
+            out.set(b, 2);
+            return out;
+          }
+          function concat(parts) {
+            var n = 0, o = 0;
+            parts.forEach(function (part) { n += part.length; });
+            var out = new Uint8Array(n);
+            parts.forEach(function (part) { out.set(part, o); o += part.length; });
+            return out;
+          }
+          function packet(typeByte, body) {
+            var len = body.length, hdr = [typeByte], d;
+            do {
+              d = len % 128; len = Math.floor(len / 128);
+              if (len > 0) d |= 128;
+              hdr.push(d);
+            } while (len > 0);
+            return concat([new Uint8Array(hdr), body]);
+          }
+          function sendRaw(bytes) {
+            if (ws && ws.readyState === 1) { try { ws.send(bytes); return true; } catch (e) {} }
+            return false;
+          }
+          function sendSubscribe(topic) {
+            packetId = (packetId + 1) % 65535;
+            var body = concat([
+              new Uint8Array([(packetId >> 8) & 255, packetId & 255]),
+              encodeStr(topic), new Uint8Array([0])
+            ]);
+            sendRaw(packet(0x82, body));
+          }
+          function handlePacket(pkt) {
+            var type = pkt[0] >> 4;
+            var i = 1, remLen = 0, mult = 1, b;
+            do { b = pkt[i++]; remLen += (b & 127) * mult; mult *= 128; } while (b & 128);
+            if (type === 2) { // CONNACK
+              if (pkt[i + 1] === 0) {
+                client.connected = true;
+                delay = 1500;
+                client.subs.forEach(sendSubscribe);
+                var queued = client.queue; client.queue = [];
+                queued.forEach(sendRaw);
+                clearInterval(pingTimer);
+                pingTimer = setInterval(function () { sendRaw(packet(0xc0, new Uint8Array(0))); }, 20000);
+                if (onReady) onReady();
+              } else if (ws) { try { ws.close(); } catch (e) {} }
+            } else if (type === 3) { // PUBLISH
+              var qos = (pkt[0] >> 1) & 3;
+              var topicLen = (pkt[i] << 8) | pkt[i + 1];
+              var topic = dec.decode(pkt.slice(i + 2, i + 2 + topicLen));
+              var off = i + 2 + topicLen + (qos > 0 ? 2 : 0);
+              try { onMessage(topic, JSON.parse(dec.decode(pkt.slice(off)))); } catch (e) {}
+            }
+          }
+          function connect() {
+            if (client.closed) return;
+            try { ws = new WebSocket(url, "mqtt"); } catch (e) { scheduleReconnect(); return; }
+            ws.binaryType = "arraybuffer";
+            buffer = new Uint8Array(0);
+            ws.onopen = function () {
+              var body = concat([
+                encodeStr("MQTT"),
+                new Uint8Array([4, 0x02, 0, 30]), // MQTT 3.1.1, clean session, keepalive 30s
+                encodeStr(clientId)
+              ]);
+              sendRaw(packet(0x10, body));
+            };
+            ws.onmessage = function (ev) {
+              var chunk = new Uint8Array(ev.data);
+              buffer = concat([buffer, chunk]);
+              for (;;) {
+                if (buffer.length < 2) return;
+                var i = 1, remLen = 0, mult = 1, b, ok = true;
+                do {
+                  if (i >= buffer.length) { ok = false; break; }
+                  b = buffer[i++]; remLen += (b & 127) * mult; mult *= 128;
+                } while (b & 128);
+                if (!ok || buffer.length < i + remLen) return;
+                var pkt = buffer.slice(0, i + remLen);
+                buffer = buffer.slice(i + remLen);
+                handlePacket(pkt);
+              }
+            };
+            ws.onclose = function () {
+              var was = client.connected;
+              client.connected = false;
+              clearInterval(pingTimer);
+              if (was && onDrop) onDrop();
+              scheduleReconnect();
+            };
+            ws.onerror = function () { try { ws.close(); } catch (e) {} };
+          }
+          function scheduleReconnect() {
+            if (client.closed) return;
+            clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(connect, delay);
+            delay = Math.min(delay * 1.6, 15000);
+          }
+          client.subscribe = function (topic) {
+            if (client.subs.indexOf(topic) < 0) client.subs.push(topic);
+            if (client.connected) sendSubscribe(topic);
+          };
+          client.publish = function (topic, obj) {
+            var body = concat([encodeStr(topic), enc.encode(JSON.stringify(obj))]);
+            var pkt = packet(0x30, body);
+            if (!sendRaw(pkt) && client.queue.length < 30) client.queue.push(pkt);
+          };
+          client.close = function () {
+            client.closed = true;
+            clearInterval(pingTimer);
+            clearTimeout(reconnectTimer);
+            if (ws) { try { ws.close(); } catch (e) {} ws = null; }
+          };
+          connect();
+          return client;
+        }
 
         // ---- ホスト ----
         function makeCode() {
@@ -692,67 +905,158 @@
           return s;
         }
 
-        function createRoom(attempt) {
+        function refreshPresence() {
+          opponentConnected = Object.keys(connections).some(function (id) {
+            return connections[id].color !== 0;
+          });
+        }
+        function assignColor() {
+          // 対戦相手の席が空いていれば相手の色、埋まっていれば観戦
+          return opponentConnected ? 0 : (myColor === 1 ? 2 : 1);
+        }
+        function hostConnStatus() {
+          if (mode !== "host") return;
+          setConnStatus(opponentConnected
+            ? "相手と接続中です"
+            : "参加待ち（直接接続・中継・フォールバックのいずれでも受け付けます）");
+        }
+
+        function createRoom(attempt, keepCode) {
           attempt = attempt || 0;
           if (peerUnavailable()) { showLobby(PEER_LOAD_ERROR); return; }
           teardownPeer();
           mode = "host"; myColor = 1;
           board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
-          whiteConnected = false;
-          roomCode = makeCode();
+          if (!keepCode || !roomCode) { roomCode = makeCode(); roomSecret = makeSecret(); }
           showRoom();
           els.statusText.textContent = "部屋を作っています…";
           els.statusSub.textContent = "接続サーバーに登録しています";
+          setConnStatus("部屋を準備しています…");
 
-          peer = new Peer(PEER_PREFIX + roomCode, { debug: 0 });
-          peer.on("open", function () { render(); });
+          peer = new Peer(PEER_PREFIX + roomCode, peerOptions(false));
+          var thisPeer = peer;
+          peer.on("open", function () {
+            if (peer !== thisPeer) return;
+            hostConnStatus();
+            render();
+          });
           peer.on("connection", function (conn) {
             conn.on("open", function () {
-              var color = whiteConnected ? 0 : 2;
-              connections[conn.peer] = { conn: conn, color: color };
-              if (color === 2) {
-                whiteConnected = true;
-                toast("友達が参加しました。対局開始です");
-              } else {
-                toast("観戦者が入りました");
-              }
-              sendState(conn);
+              if (mode !== "host") { try { conn.close(); } catch (e) {} return; }
+              refreshPresence();
+              var color = assignColor();
+              connections[conn.peer] = {
+                id: conn.peer, color: color, transport: "webrtc", conn: conn, lastSeen: Date.now()
+              };
+              refreshPresence();
+              toast(color !== 0 ? "友達が参加しました。対局開始です" : "観戦者が入りました");
+              sendState(connections[conn.peer]);
               broadcast();
+              hostConnStatus();
               render();
             });
-            conn.on("data", function (data) { onGuestData(conn, data); });
-            conn.on("close", function () { onGuestLeave(conn); });
-            conn.on("error", function () { onGuestLeave(conn); });
-          });
-          peer.on("error", function (err) {
-            if (err.type === "unavailable-id" && attempt < 5) { createRoom(attempt + 1); return; }
-            if (mode === "host") {
-              showLobby("部屋を作れませんでした（" + err.type + "）。ネットワークを確認して、もう一度お試しください。");
-              teardownPeer();
+            conn.on("data", function (data) { onGuestData(conn.peer, data); });
+            conn.on("close", function () { onGuestLeave(conn.peer); });
+            conn.on("error", function () { onGuestLeave(conn.peer); });
+            if (conn.peerConnection) {
+              conn.peerConnection.oniceconnectionstatechange = function () {
+                var st = conn.peerConnection.iceConnectionState;
+                if (st === "failed" || st === "closed") {
+                  onGuestLeave(conn.peer);
+                  try { conn.close(); } catch (e) {}
+                }
+              };
             }
           });
-          peer.on("disconnected", function () {
-            if (peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} }
+          peer.on("error", function (err) {
+            if (peer !== thisPeer || mode !== "host") return;
+            if (err.type === "unavailable-id" && attempt < 5 && !opponentConnected) { createRoom(attempt + 1, false); return; }
+            if (opponentConnected) {
+              // フォールバック接続で対局中なら、仲介サーバーの不調で部屋を壊さない
+              setConnStatus("相手と接続中です（仲介サーバーへの再接続を試しています）");
+              return;
+            }
+            if (attempt < 3) {
+              setConnStatus("接続サーバーにつながりにくいため、再試行しています…");
+              setTimeout(function () {
+                if (mode === "host" && peer === thisPeer && !opponentConnected) createRoom(attempt + 1, true);
+              }, 1800);
+              return;
+            }
+            teardownPeer();
+            showLobby("部屋を作れませんでした（" + err.type + "）。ネットワークを確認して、もう一度お試しください。");
           });
+          peer.on("disconnected", function () {
+            if (peer === thisPeer && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} }
+          });
+
+          // フォールバック待受（WebRTCが通らないゲスト用）
+          MQTT_BROKERS.forEach(function (url) {
+            var client = mqttConnect(url, makeClientId(), function (topic, msg) {
+              onMqttGuestMessage(client, msg);
+            }, null, null);
+            client.subscribe(topicToHost());
+            mqttHostClients.push(client);
+          });
+          // フォールバック参加者の生存確認（helloが途絶えたら席を空ける）
+          sweepTimer = setInterval(function () {
+            var now = Date.now();
+            Object.keys(connections).forEach(function (id) {
+              var entry = connections[id];
+              if (entry.transport === "mqtt" && now - entry.lastSeen > 16000) onGuestLeave(id);
+            });
+          }, 5000);
         }
 
-        function onGuestLeave(conn) {
-          var entry = connections[conn.peer];
-          if (!entry) return;
-          delete connections[conn.peer];
-          if (entry.color === 2) {
-            whiteConnected = false;
-            if (!winner) toast("相手が退出しました。新しい参加者を待っています");
+        function onMqttGuestMessage(client, msg) {
+          if (mode !== "host" || !msg || typeof msg.from !== "string" || !msg.from) return;
+          var entry = connections[msg.from];
+          if (msg.type === "hello") {
+            if (!entry) {
+              refreshPresence();
+              var color = assignColor();
+              entry = connections[msg.from] = {
+                id: msg.from, color: color, transport: "mqtt", client: client, lastSeen: Date.now()
+              };
+              refreshPresence();
+              toast(color !== 0 ? "友達が参加しました。対局開始です" : "観戦者が入りました");
+              broadcast();
+              hostConnStatus();
+              render();
+            } else {
+              entry.client = client;
+              entry.lastSeen = Date.now();
+            }
+            sendState(entry);
+          } else if (msg.type === "leave") {
+            onGuestLeave(msg.from);
+          } else if (entry) {
+            entry.client = client;
+            entry.lastSeen = Date.now();
+            onGuestData(msg.from, msg);
           }
+        }
+
+        function onGuestLeave(id) {
+          var entry = connections[id];
+          if (!entry) return;
+          delete connections[id];
+          var wasOpponent = entry.color !== 0;
+          refreshPresence();
+          if (wasOpponent && !winner) toast("相手が退出しました。新しい参加者を待っています");
           broadcast();
+          hostConnStatus();
           render();
         }
 
-        function onGuestData(conn, data) {
+        function onGuestData(id, data) {
           if (!data || typeof data !== "object") return;
-          var entry = connections[conn.peer];
+          var entry = connections[id];
           if (!entry) return;
-          if (data.type === "move") {
+          entry.lastSeen = Date.now();
+          if (data.type === "hello") {
+            sendState(entry);
+          } else if (data.type === "move") {
             var x = data.x, y = data.y;
             if (entry.color === 0 || winner) return;
             if (turn !== entry.color) return;
@@ -775,12 +1079,17 @@
             whiteConnected: myColor === 2 || Object.keys(connections).some(function (id) { return connections[id].color === 2; })
           };
         }
-        function sendState(conn) {
-          var entry = connections[conn.peer];
-          if (entry && conn.open) conn.send(stateFor(entry.color));
+        function sendState(entry) {
+          if (!entry) return;
+          var state = stateFor(entry.color);
+          if (entry.transport === "webrtc") {
+            if (entry.conn && entry.conn.open) entry.conn.send(state);
+          } else if (entry.client) {
+            entry.client.publish(topicToGuests(), { kind: "state", to: entry.id, state: state });
+          }
         }
         function broadcast() {
-          Object.keys(connections).forEach(function (id) { sendState(connections[id].conn); });
+          Object.keys(connections).forEach(function (id) { sendState(connections[id]); });
         }
 
         function doRematch() {
@@ -794,71 +1103,205 @@
           board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
           broadcast();
           showRoom();
+          hostConnStatus();
           toast("色を交代して再戦です");
         }
 
         // ---- ゲスト ----
-        function joinRoom(code) {
+        function sendToHost(obj) {
+          if (hostConn && hostConn.open) { hostConn.send(obj); return; }
+          if (mqttGuest) {
+            var msg = { type: obj.type, from: guestClientId };
+            if (obj.type === "move") { msg.x = obj.x; msg.y = obj.y; }
+            mqttGuest.publish(topicToHost(), msg);
+          }
+        }
+
+        function handleGuestMessage(data) {
+          if (!data || typeof data !== "object") return;
+          if (data.type === "bye") {
+            hostConnected = false;
+            joining = false;
+            setConnStatus("ホストが部屋を閉じました");
+            render();
+            return;
+          }
+          if (data.type !== "state") return;
+          var first = !stateReceived;
+          stateReceived = true;
+          hostConnected = true;
+          joining = false;
+          clearTimeout(phaseTimer); phaseTimer = null;
+          if (!mqttGuest) { clearInterval(helloTimer); helloTimer = null; }
+          els.roomError.hidden = true;
+          var prevLast = lastMove ? lastMove.join(",") : "";
+          board = data.board; turn = data.turn; winner = data.winner;
+          winLine = data.winLine || []; lastMove = data.lastMove;
+          remoteBlackOn = !!data.blackConnected;
+          remoteWhiteOn = !!data.whiteConnected;
+          if (lastMove && lastMove.join(",") !== prevLast) clickSound();
+          var prevColor = myColor;
+          myColor = data.yourColor;
+          window.__specCount = data.spectators || 0;
+          setConnStatus(transportLabel + "・接続中です");
+          if (first || prevColor !== myColor) showRoom(); else render();
+        }
+
+        function failJoin(message) {
+          joining = false;
+          hostConnected = false;
+          teardownPeer();
+          setConnStatus("接続できませんでした");
+          els.roomError.textContent = message;
+          els.roomError.hidden = false;
+          showRoom();
+          els.roomError.hidden = false;
+        }
+
+        function joinRoom(code, secret) {
           code = (code || "").trim().toLowerCase();
+          if (typeof secret === "string") roomSecret = secret;
+          else if (code !== roomCode) roomSecret = "";
           if (!code) { showLobby("部屋コードを入力するか、参加リンクを開いてください。"); return; }
           if (peerUnavailable()) { showLobby(PEER_LOAD_ERROR); return; }
           teardownPeer();
           mode = "guest"; myColor = 0; roomCode = code;
           board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
-          hostConnected = false;
+          hostConnected = false; stateReceived = false; joining = true;
+          guestClientId = makeClientId();
+          els.roomError.hidden = true;
           showRoom();
-          els.statusText.textContent = "部屋に接続しています…";
-          els.statusSub.textContent = "部屋コード: " + code;
+          var session = ++joinSession;
+          attemptWebRtc(session, 0);
+        }
 
-          peer = new Peer({ debug: 0 });
+        function attemptWebRtc(session, attempt) {
+          var relayOnly = attempt === 1;
+          transportLabel = relayOnly ? "中継サーバー経由" : "直接接続";
+          setConnStatus(relayOnly
+            ? "中継サーバー経由の接続を試しています（2/3）…"
+            : "直接接続を試しています（1/3）…");
+          els.statusText.textContent = "部屋に接続しています…";
+          els.statusSub.textContent = "部屋コード: " + roomCode;
+
+          var advanced = false;
+          function nextPhase() {
+            if (advanced || session !== joinSession || stateReceived) return;
+            advanced = true;
+            clearTimeout(phaseTimer); phaseTimer = null;
+            clearInterval(helloTimer); helloTimer = null;
+            if (hostConn) { try { hostConn.close(); } catch (e) {} hostConn = null; }
+            if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+            if (attempt === 0) attemptWebRtc(session, 1);
+            else attemptMqtt(session, 0);
+          }
+
+          peer = new Peer(peerOptions(relayOnly));
+          var thisPeer = peer;
           peer.on("open", function () {
-            hostConn = peer.connect(PEER_PREFIX + code, { reliable: true });
-            hostConn.on("open", function () {
-              clearTimeout(joinTimer);
-              hostConnected = true;
-              render();
+            if (session !== joinSession || peer !== thisPeer) return;
+            hostConn = peer.connect(PEER_PREFIX + roomCode, { serialization: "json" });
+            var conn = hostConn;
+            conn.on("open", function () {
+              if (session !== joinSession) return;
+              conn.send({ type: "hello" });
+              clearInterval(helloTimer);
+              helloTimer = setInterval(function () {
+                if (!stateReceived && conn.open) conn.send({ type: "hello" });
+              }, 3000);
+              // 開いたのに盤面が来ない場合も次フェーズへ
+              clearTimeout(phaseTimer);
+              phaseTimer = setTimeout(nextPhase, 7000);
             });
-            hostConn.on("data", function (data) {
-              if (!data || data.type !== "state") return;
-              var prevLast = lastMove ? lastMove.join(",") : "";
-              board = data.board; turn = data.turn; winner = data.winner;
-              winLine = data.winLine || []; lastMove = data.lastMove;
-              remoteBlackOn = !!data.blackConnected;
-              remoteWhiteOn = !!data.whiteConnected;
-              if (lastMove && lastMove.join(",") !== prevLast) clickSound();
-              var prevColor = myColor;
-              myColor = data.yourColor;
-              window.__specCount = data.spectators || 0;
-              if (prevColor !== myColor) showRoom(); else render();
+            conn.on("data", function (data) {
+              if (session === joinSession) handleGuestMessage(data);
             });
-            hostConn.on("close", function () {
-              hostConnected = false;
-              render();
+            conn.on("close", function () {
+              if (session !== joinSession) return;
+              if (stateReceived) { hostConnected = false; setConnStatus("ホストとの接続が切れました"); render(); }
+              else nextPhase();
             });
-            hostConn.on("error", function () {
-              hostConnected = false;
-              render();
-            });
+            conn.on("error", function () { if (!stateReceived) nextPhase(); });
+            if (conn.peerConnection) {
+              conn.peerConnection.oniceconnectionstatechange = function () {
+                if (session !== joinSession || stateReceived) return;
+                var st = conn.peerConnection.iceConnectionState;
+                if (st === "checking") {
+                  setConnStatus((relayOnly ? "中継サーバー経由" : "直接") + "の経路を確認しています…");
+                } else if (st === "failed" || st === "closed") {
+                  nextPhase();
+                }
+              };
+            }
           });
           peer.on("error", function (err) {
-            clearTimeout(joinTimer);
+            if (session !== joinSession || peer !== thisPeer || stateReceived) return;
             if (err.type === "peer-unavailable") {
-              teardownPeer();
-              showLobby("その部屋が見つかりませんでした。ホストがタブを閉じているか、部屋コードが違う可能性があります。");
-            } else if (mode === "guest" && !hostConnected) {
-              teardownPeer();
-              showLobby("接続できませんでした（" + err.type + "）。ネットワークを確認して、もう一度お試しください。");
+              // 仲介サーバー上にホストがいなくても、フォールバック待受が
+              // 生きている可能性があるので、そちらを試してから判断する
+              if (attempt === 0) {
+                advanced = true;
+                clearTimeout(phaseTimer); phaseTimer = null;
+                if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+                attemptMqtt(session, 0);
+              } else {
+                nextPhase();
+              }
+            } else {
+              nextPhase();
             }
           });
           peer.on("disconnected", function () {
-            if (peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} }
-          });
-          joinTimer = setTimeout(function () {
-            if (mode === "guest" && !hostConnected) {
-              teardownPeer();
-              showLobby("接続がタイムアウトしました。ホストのタブが開いているか、回線環境を確認してください。");
+            if (peer === thisPeer && !peer.destroyed && !stateReceived) {
+              try { peer.reconnect(); } catch (e) {}
             }
-          }, 15000);
+          });
+          phaseTimer = setTimeout(nextPhase, 9000);
+        }
+
+        function attemptMqtt(session, index) {
+          if (!roomSecret) {
+            failJoin("接続できませんでした。部屋コードだけではフォールバック接続が使えないため、ホストから参加リンクをもらって開いてください。");
+            return;
+          }
+          if (index >= MQTT_BROKERS.length) {
+            failJoin("接続できませんでした。ホストのタブが開いているか、部屋コードが合っているか確認して、「再接続する」を押してください。ホストに新しい参加リンクをもらうと直る場合もあります。");
+            return;
+          }
+          transportLabel = "フォールバック接続";
+          setConnStatus("フォールバック接続を試しています（3/3）…");
+          els.statusText.textContent = "部屋に接続しています…";
+          els.statusSub.textContent = "部屋コード: " + roomCode;
+
+          function sendHello() {
+            if (mqttGuest && mqttGuest.connected) {
+              mqttGuest.publish(topicToHost(), { type: "hello", from: guestClientId });
+            }
+          }
+          mqttGuest = mqttConnect(MQTT_BROKERS[index], guestClientId, function (topic, msg) {
+            if (session !== joinSession || !msg) return;
+            if (msg.kind === "state" && msg.to === guestClientId) handleGuestMessage(msg.state);
+            else if (msg.kind === "bye") handleGuestMessage({ type: "bye" });
+          }, function () {
+            if (session !== joinSession) return;
+            sendHello();
+            if (stateReceived) setConnStatus(transportLabel + "・接続中です");
+          }, function () {
+            if (session !== joinSession || !stateReceived) return;
+            hostConnected = false;
+            joining = true;
+            setConnStatus("接続が切れました。再接続しています…");
+            render();
+          });
+          mqttGuest.subscribe(topicToGuests());
+          clearInterval(helloTimer);
+          helloTimer = setInterval(sendHello, 4000);
+          phaseTimer = setTimeout(function () {
+            if (session !== joinSession || stateReceived) return;
+            clearInterval(helloTimer); helloTimer = null;
+            if (mqttGuest) { mqttGuest.close(); mqttGuest = null; }
+            attemptMqtt(session, index + 1);
+          }, 8000);
         }
 
         // ---- 操作 ----
@@ -874,14 +1317,22 @@
           showRoom();
         });
         els.leaveBtn.addEventListener("click", function () {
+          joinSession++;
+          if (mode === "host") {
+            mqttHostClients.forEach(function (c) {
+              if (c.connected) c.publish(topicToGuests(), { kind: "bye" });
+            });
+          } else if (mode === "guest") {
+            sendToHost({ type: "leave" });
+          }
           teardownPeer();
           showLobby();
         });
         els.rejoinBtn.addEventListener("click", function () { joinRoom(roomCode); });
         els.rematchBtn.addEventListener("click", function () {
           if (mode === "host") doRematch();
-          else if (mode === "guest" && hostConn && hostConn.open) {
-            hostConn.send({ type: "rematch" });
+          else if (mode === "guest" && hostConnected) {
+            sendToHost({ type: "rematch" });
             toast("再戦をリクエストしました");
           } else if (mode === "local") {
             board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
@@ -909,6 +1360,8 @@
           var clone = document.documentElement.cloneNode(true);
           var boardClone = clone.querySelector("#board");
           if (boardClone) boardClone.innerHTML = "";
+          var connClone = clone.querySelector("#connStatus");
+          if (connClone) connClone.textContent = "";
           var toastClone = clone.querySelector("#toast");
           if (toastClone) { toastClone.textContent = ""; toastClone.className = ""; }
           clone.querySelectorAll("input").forEach(function (input) { input.removeAttribute("value"); });
@@ -931,7 +1384,7 @@
         var roomParam = params.get("room");
         if (roomParam) {
           els.roomCodeInput.value = roomParam;
-          joinRoom(roomParam);
+          joinRoom(roomParam, params.get("k") || "");
         } else {
           showLobby();
         }
