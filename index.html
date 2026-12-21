@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="リンクを送るだけで友達と対戦できる五目並べ。GitHub Pagesに置くだけで使える1ファイル構成です。" />
+    <meta name="description" content="リンクを送るだけで友達と対戦できる五目並べ。15×15盤、先に5つ並べたほうが勝ちです。" />
     <link rel="icon" href="data:," />
     <title>五目並べオンライン</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,6 +21,10 @@
         --ink-soft: #55605a;
         --line: #ccd4cd;
         --accent: #bc3a26;
+        --ok: #2e9e5b;
+        --ok-ink: #1c6b3c;
+        --warn: #d98a16;
+        --warn-ink: #8a5a08;
         --accent-ink: #ffffff;
         --indigo: #274b63;
         --board: #dcb36a;
@@ -38,6 +42,8 @@
           --ink-soft: #a3aea6;
           --line: #333c37;
           --accent: #d8543c;
+          --ok-ink: #7fd6a4;
+          --warn-ink: #f0c06a;
           --indigo: #7fb0cc;
           --board: #c9a258;
           --board-edge: #96702f;
@@ -76,12 +82,11 @@
       .layout {
         display: grid; gap: 18px;
         grid-template-columns: minmax(0, 1fr) 340px;
-        grid-template-areas: "board controls" "guide guide";
+        grid-template-areas: "board controls";
         align-items: start;
       }
       .board-area { grid-area: board; }
       .controls { grid-area: controls; }
-      .guide { grid-area: guide; }
 
       .status-bar {
         display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -199,8 +204,45 @@
       #inviteLink { font-size: 13px; }
       .hint { font-size: 12px; color: var(--ink-soft); line-height: 1.7; margin: 8px 0 0; font-weight: 500; }
       .error { color: var(--accent); font-weight: 700; font-size: 13px; margin: 10px 0 0; line-height: 1.6; }
-      .diag { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
-      .diag summary { font-size: 13px; font-weight: 900; cursor: pointer; min-height: 32px; }
+      .conn-panel { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+      .conn-title { font-size: 14px; font-weight: 900; margin: 0 0 10px; }
+      .conn-overall {
+        display: flex; align-items: center; gap: 10px; margin: 0 0 6px;
+        background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px;
+        padding: 12px 14px; font-weight: 900; font-size: 15px; line-height: 1.5;
+      }
+      .status-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: #b9c0ba; }
+      .status-dot.ok { background: var(--ok); }
+      .status-dot.trying { background: var(--warn); animation: conn-pulse 1.1s ease-in-out infinite; }
+      .status-dot.waiting { background: var(--indigo); }
+      .status-dot.warn { background: var(--warn); }
+      .status-dot.error { background: var(--accent); }
+      .status-dot.info { background: var(--indigo); }
+      @keyframes conn-pulse { 50% { opacity: .3; } }
+      .route { display: flex; gap: 10px; align-items: flex-start; padding: 10px 2px; border-bottom: 1px dashed var(--line); }
+      .route .status-dot { margin-top: 4px; }
+      .route-main { flex: 1; min-width: 0; }
+      .route-name { margin: 0; font-weight: 900; font-size: 14px; }
+      .route-desc { margin: 2px 0 0; font-size: 12px; color: var(--ink-soft); line-height: 1.6; font-weight: 500; }
+      .route-state {
+        flex: none; font-size: 12px; font-weight: 900; white-space: nowrap;
+        padding: 4px 10px; border-radius: 999px; background: var(--surface-2);
+        border: 1px solid var(--line); color: var(--ink-soft);
+      }
+      .route-state.ok { color: var(--ok-ink); }
+      .route-state.trying, .route-state.waiting { color: var(--indigo); }
+      .route-state.warn { color: var(--warn-ink); }
+      .route-state.error { color: var(--accent); }
+      .relay-dots { display: inline-flex; gap: 5px; margin-left: 8px; vertical-align: middle; }
+      .relay-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); display: block; }
+      .relay-dots i.on { background: var(--ok); }
+      .conn-history { list-style: none; margin: 10px 0 0; padding: 0; max-height: 180px; overflow: auto; }
+      .conn-history li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.6; padding: 4px 0; font-weight: 500; }
+      .conn-history time { color: var(--ink-soft); font-variant-numeric: tabular-nums; font-size: 12px; flex: none; padding-top: 2px; }
+      .conn-history .status-dot { width: 9px; height: 9px; margin-top: 6px; }
+      .conn-empty { font-size: 13px; color: var(--ink-soft); margin: 10px 0 0; font-weight: 500; }
+      .diag { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+      .diag summary { font-size: 13px; font-weight: 900; cursor: pointer; min-height: 32px; color: var(--ink-soft); }
       #diagLog {
         margin: 8px 0; padding: 10px; max-height: 220px; overflow: auto;
         background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
@@ -209,18 +251,6 @@
       }
       .diag .btn { min-height: 38px; font-size: 13px; padding: 6px 14px; }
       [hidden] { display: none !important; }
-
-      .guide ol { margin: 0; padding-left: 1.4em; line-height: 1.9; font-size: 14px; font-weight: 500; }
-      .guide code {
-        background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px;
-        padding: 1px 6px; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        word-break: break-all;
-      }
-      .guide .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 36px; }
-      .guide h3 { font-size: 14px; margin: 18px 0 6px; font-weight: 900; }
-      .guide ul { margin: 0; padding-left: 1.3em; line-height: 1.85; font-size: 13.5px; color: var(--ink-soft); font-weight: 500; }
-      .download-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
-      .download-row p { margin: 0; font-size: 13px; color: var(--ink-soft); font-weight: 500; flex: 1; min-width: 200px; line-height: 1.7; }
 
       #toast {
         position: fixed; left: 50%; bottom: calc(24px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
@@ -234,14 +264,14 @@
       @media (max-width: 860px) {
         .layout {
           grid-template-columns: minmax(0, 1fr);
-          grid-template-areas: "controls" "board" "guide";
+          grid-template-areas: "controls" "board";
         }
-        .guide .cols { grid-template-columns: 1fr; }
         .players { margin-left: 0; }
         .seal { display: none; }
       }
       @media (prefers-reduced-motion: reduce) {
         .cell .stone, #toast, .btn { transition: none; }
+        .status-dot.trying { animation: none; }
       }
     </style>
   </head>
@@ -285,9 +315,9 @@
                 <button class="btn primary" id="copyInviteBtn" type="button">コピー</button>
               </div>
               <div id="baseUrlBox" hidden>
-                <label class="field" for="baseUrlInput" style="margin-top:12px">このページの公開URL（GitHub PagesのURL）</label>
-                <input type="url" id="baseUrlInput" placeholder="https://ユーザー名.github.io/リポジトリ名/" autocomplete="off" spellcheck="false" style="width:100%" />
-                <p class="hint">プレビュー画面では参加リンクを自動で作れません。GitHub Pagesに置いたあとのURLを貼ると、友達用リンクが作られます。Pages上で開けば自動で作られます。</p>
+                <label class="field" for="baseUrlInput" style="margin-top:12px">このページの公開URL</label>
+                <input type="url" id="baseUrlInput" placeholder="https://example.com/gomoku/" autocomplete="off" spellcheck="false" style="width:100%" />
+                <p class="hint">プレビュー画面では参加リンクを自動で作れません。公開したページのURLを貼ると、友達用リンクが作られます。公開ページ上で開けば自動で作られます。</p>
               </div>
               <p class="hint" id="inviteHint">このリンクを開いた人が白として参加します。メールやメッセージで送るときは、リンク全体をコピーしてください（途中で切れると、ホストの許可待ち参加になります）。対戦中はこのタブを開いたままにしてください（閉じると部屋が消えます）。</p>
             </div>
@@ -299,12 +329,33 @@
               <button class="btn" id="leaveBtn" type="button">部屋を出る</button>
             </div>
             <p class="error" id="roomError" hidden></p>
-            <details class="diag" id="diagBox" open>
-              <summary>接続診断ログ</summary>
-              <div id="diagLog" aria-live="off">まだ接続を試していません</div>
-              <button class="btn" id="copyDiagBtn" type="button">ログをコピー</button>
-              <p class="hint">つながらないときは、このログをホスト・ゲスト両方でコピーして見比べると、どの経路で止まったか分かります。</p>
-            </details>
+            <div class="conn-panel" id="connPanel">
+              <h3 class="conn-title">接続のようす</h3>
+              <p class="conn-overall"><span class="status-dot waiting" id="connOverallDot" aria-hidden="true"></span><span id="connOverallText">まだ接続していません</span></p>
+              <div class="route">
+                <span class="status-dot" id="routeDirectDot" aria-hidden="true"></span>
+                <div class="route-main">
+                  <p class="route-name">直接接続</p>
+                  <p class="route-desc">相手のブラウザと直接つなぐ方法です</p>
+                </div>
+                <span class="route-state" id="routeDirectState">待っています</span>
+              </div>
+              <div class="route">
+                <span class="status-dot" id="routeRelayDot" aria-hidden="true"></span>
+                <div class="route-main">
+                  <p class="route-name">中継接続<span class="relay-dots" id="relayDots" aria-hidden="true"><i></i><i></i><i></i><i></i></span></p>
+                  <p class="route-desc" id="routeRelayDesc">中継サーバーを経由する方法です。4つの経路を同時に試します</p>
+                </div>
+                <span class="route-state" id="routeRelayState">待っています</span>
+              </div>
+              <ul class="conn-history" id="connHistory" aria-label="接続の履歴"></ul>
+              <details class="diag">
+                <summary>詳しい診断情報を見る</summary>
+                <div id="diagLog" aria-live="off">まだ接続を試していません</div>
+                <button class="btn" id="copyDiagBtn" type="button">ログをコピー</button>
+                <p class="hint">つながらないときは、ホストとゲストの両方でこのログをコピーして見比べると、どこで止まったか分かりやすくなります。</p>
+              </details>
+            </div>
           </div>
         </section>
 
@@ -326,36 +377,6 @@
           </div>
         </section>
 
-        <section class="guide" aria-label="GitHub Pagesへの置き方">
-          <div class="card">
-            <h2>GitHub Pagesに置く手順（最初に一度だけ）</h2>
-            <p class="note">このページは <code>index.html</code> 1枚で完結しています。サーバー側のプログラムはなく、対戦はブラウザ同士のWebRTC（PeerJS）で行います。直接つながらない回線向けに、中継サーバー（TURN）経由のWebRTCと、公開MQTTブローカー4経路（443番ポート含む）経由の中継接続を、最初から並行して試します。最初に通った経路で対局が始まり、残りは予備として維持されます。部屋を作った人のタブがゲームマスターになります。</p>
-            <div class="download-row">
-              <button class="btn indigo" id="downloadBtn" type="button">index.html をダウンロード</button>
-              <p>ダウンロードしたファイルを、そのままGitHubのリポジトリに置いてください。</p>
-            </div>
-            <div class="cols">
-              <ol>
-                <li>GitHubで新しいリポジトリを作ります（名前は <code>gomoku</code> など自由）。無料プランでは公開リポジトリになります。</li>
-                <li>リポジトリの「Add file → Upload files」から、ダウンロードした <code>index.html</code> をアップロードしてコミットします。</li>
-                <li>リポジトリの <code>Settings → Pages</code> を開き、Source を「Deploy from a branch」、Branch を <code>main</code> / <code>(root)</code> にして Save します。</li>
-                <li>数十秒〜数分で <code>https://ユーザー名.github.io/リポジトリ名/</code> が公開されます。あとは毎回、そのURLを開いて「部屋を作る」→参加リンクを友達に送るだけです。</li>
-              </ol>
-              <div>
-                <h3>知っておくこと</h3>
-                <ul>
-                  <li>Pythonもトンネルも不要で、公開URLは固定です。</li>
-                  <li>部屋を作った人がタブを閉じると対局は終わります。対戦中は開いたままにしてください。</li>
-                  <li>接続は、ブラウザ同士の直接接続（WebRTC）、中継サーバー（TURN）経由、そして公開MQTTブローカー4経路（shiftr.io:443、EMQX:8084、HiveMQ:8884、Mosquitto:8081）経由を並行して試し、最初に通った経路で対局します。中継時は盤面のデータだけがブローカーを通り、接続先は参加リンクに含まれる長いランダム秘密で守られます（部屋コードだけの参加では、ホストの許可が必要です）。</li>
-                  <li>つながらないときは、画面下の「接続診断ログ」でどの経路がどこまで進んだか確認できます。LINEなどアプリ内ブラウザで開いている場合は、通常のブラウザ（Chrome / Safari）で参加リンクを開き直してみてください。</li>
-                  <li>ホストとゲストは同じ版のページを使ってください（参加リンクは同じURLなので、通常は自動でそろいます）。つながらないときは、接続診断ログを確認し、「再接続する」を押してください。</li>
-                  <li>参加リンクを知っている人は誰でも参加・観戦できます。リンクは友達以外に広めないでください。</li>
-                  <li>コードは公開されますが、個人情報や鍵は含まれていません。</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </section>
       </div>
     </div>
     <div id="toast" role="status"></div>
@@ -372,7 +393,9 @@
          "chipSpectators", "spectatorCount", "lobbyCard", "roomCard", "createRoomBtn", "joinBtn",
          "localBtn", "roomCodeInput", "lobbyError", "roomCodeText", "roomCodeLabel", "roleHint",
          "inviteBox", "inviteLink", "copyInviteBtn", "baseUrlBox", "baseUrlInput", "inviteHint", "connStatus",
-         "rematchBtn", "rejoinBtn", "leaveBtn", "roomError", "downloadBtn", "toast", "diagBox", "diagLog", "copyDiagBtn", "approveBtn"]
+         "rematchBtn", "rejoinBtn", "leaveBtn", "roomError", "toast", "diagLog", "copyDiagBtn", "approveBtn",
+         "connPanel", "connOverallDot", "connOverallText", "routeDirectDot", "routeDirectState",
+         "routeRelayDot", "routeRelayState", "routeRelayDesc", "relayDots", "connHistory"]
           .forEach(function (id) { els[id] = document.getElementById(id); });
 
         // ---- 状態 ----
@@ -410,6 +433,11 @@
         var watchdogTimer = null;
         var diagLines = [];
         var diagStart = Date.now();
+        var friendlyLines = []; // 平易な履歴 {time, kind, text}
+        var renderedHistoryCount = -1;
+        var relayReadyNoted = false;
+        var roomReadyNoted = false;
+        var directState = "idle"; // idle|trying|waiting|ok|failed|stopped|unavailable
         var guestClientId = "";
         var connStatusText = "";
         var audioCtx = null;
@@ -581,6 +609,7 @@
           els.rejoinBtn.hidden = !(mode === "guest" && !hostConnected && joinTimedOut);
           els.approveBtn.hidden = !(mode === "host" && pendingEntry());
           els.connStatus.textContent = connStatusText;
+          renderConnPanel();
         }
 
         function toast(msg) {
@@ -655,7 +684,7 @@
 
         // ---- 参加リンク ----
         function defaultBase() {
-          // トップレベルで開かれている（GitHub Pages等）ときだけ自分のURLを使う。
+          // トップレベルで開かれている（公開ページ等）ときだけ自分のURLを使う。
           // プレビュー用の埋め込み画面では内部URLになってしまうので使わない。
           try {
             if (window.self !== window.top) return "";
@@ -694,7 +723,7 @@
           els.roomCodeLabel.textContent = mode === "local" ? "この画面で2人対戦" : "部屋コード";
           els.roomCodeText.hidden = mode === "local";
           els.inviteBox.hidden = mode !== "host";
-          els.diagBox.hidden = mode === "local";
+          els.connPanel.hidden = mode === "local";
           els.roleHint.textContent =
             mode === "host" ? "あなたはホストです。このタブが部屋を維持します" :
             mode === "guest" ? (joining ? "ホストに接続しています" : myColor === 0 ? "観戦者として参加しています" : "あなたは" + colorName(myColor) + "です") :
@@ -726,7 +755,9 @@
           els.connStatus.textContent = text;
         }
 
-        // ---- 接続診断ログ ----
+        // ---- 接続のようす（平易な表示）＋詳しい診断ログ ----
+        // diag() は技術的な詳細を折りたたみ側に残し、note() は誰が見ても
+        // 分かる言葉で時刻付き履歴に残す。接続の仕組み自体は変えない。
         function diag(msg) {
           var t = ((Date.now() - diagStart) / 1000).toFixed(1);
           diagLines.push("[" + t + "s] " + msg);
@@ -736,10 +767,111 @@
             els.diagLog.scrollTop = els.diagLog.scrollHeight;
           }
           try { console.log("[gomoku-diag] " + msg); } catch (e) {}
+          renderConnPanel();
         }
-        function brokerNames(clients) {
-          return clients.filter(function (c) { return c.connected; })
-            .map(function (c) { return c.name; }).join(", ");
+        function clockTime() {
+          var d = new Date();
+          function pad(n) { return (n < 10 ? "0" : "") + n; }
+          return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+        }
+        function note(kind, text) {
+          friendlyLines.push({ time: clockTime(), kind: kind, text: text });
+          if (friendlyLines.length > 60) friendlyLines.splice(0, friendlyLines.length - 60);
+          renderConnPanel();
+        }
+        function resetConnLog() {
+          diagLines = [];
+          diagStart = Date.now();
+          friendlyLines = [];
+          renderedHistoryCount = -1;
+          relayReadyNoted = false;
+          roomReadyNoted = false;
+          directState = "idle";
+          if (els.diagLog) els.diagLog.textContent = "まだ接続を試していません";
+          renderConnPanel();
+        }
+        function overallState() {
+          if (mode === "host") {
+            if (pendingEntry()) return ["warn", "参加リクエストがあります"];
+            if (opponentConnected) return ["ok", "つながりました。対局できます"];
+            return ["waiting", "友達の参加を待っています"];
+          }
+          if (mode === "guest") {
+            if (hostConnected && guestPending) return ["warn", "つながりました。ホストの許可を待っています"];
+            if (hostConnected) return ["ok", myColor === 0 && stateReceived ? "つながりました。観戦中です" : "つながりました。対局できます"];
+            if (joining && joinTimedOut) return ["warn", "まだつながっていません。試し続けています"];
+            if (joining) return ["trying", "接続中…"];
+            return ["error", "つながっていません"];
+          }
+          return ["waiting", "まだ接続していません"];
+        }
+        function directRouteState() {
+          var open = (mode === "guest" && hostConn && hostConn.open) ||
+            (mode === "host" && Object.keys(connections).some(function (id) {
+              return connections[id].conn && connections[id].conn.open;
+            }));
+          if (open || directState === "ok") return ["ok", "つながりました"];
+          if (directState === "unavailable") return ["error", "使えません"];
+          if (directState === "failed") return ["error", "つながりませんでした"];
+          if (directState === "stopped") return ["idle", "使っていません"];
+          if (directState === "trying" || (mode === "guest" && joining)) return ["trying", "試しています…"];
+          return ["waiting", "待っています"];
+        }
+        function renderConnPanel() {
+          if (!els.connPanel) return;
+          var overall = overallState();
+          els.connOverallDot.className = "status-dot " + overall[0];
+          els.connOverallText.textContent = overall[1];
+
+          var direct = directRouteState();
+          els.routeDirectDot.className = "status-dot " + direct[0];
+          els.routeDirectState.className = "route-state " + direct[0];
+          els.routeDirectState.textContent = direct[1];
+
+          var clients = mode === "host" ? mqttHostClients : mqttGuestClients;
+          var ready = clients.filter(function (c) { return c.connected; }).length;
+          var relay;
+          if (ready > 0) relay = ["ok", "準備できました"];
+          else if (clients.length > 0) relay = ["trying", "準備しています…"];
+          else relay = ["waiting", "待っています"];
+          els.routeRelayDot.className = "status-dot " + relay[0];
+          els.routeRelayState.className = "route-state " + relay[0];
+          els.routeRelayState.textContent = relay[1];
+          els.routeRelayDesc.textContent = clients.length === 0
+            ? "中継サーバーを経由する方法です。4つの経路を同時に試します"
+            : ready > 0
+              ? "中継サーバーを経由する方法です。4つの経路のうち" + ready + "つが使えます"
+              : "中継サーバーを経由する方法です。使える経路を探しています";
+          var dots = els.relayDots.children;
+          for (var i = 0; i < dots.length; i++) {
+            dots[i].className = clients[i] && clients[i].connected ? "on" : "";
+          }
+
+          if (renderedHistoryCount !== friendlyLines.length) {
+            renderedHistoryCount = friendlyLines.length;
+            els.connHistory.innerHTML = "";
+            if (friendlyLines.length === 0) {
+              var empty = document.createElement("li");
+              empty.className = "conn-empty";
+              empty.textContent = "まだ記録はありません";
+              els.connHistory.appendChild(empty);
+            }
+            friendlyLines.forEach(function (line) {
+              var li = document.createElement("li");
+              var time = document.createElement("time");
+              time.textContent = line.time;
+              var dot = document.createElement("span");
+              dot.className = "status-dot " + line.kind;
+              dot.setAttribute("aria-hidden", "true");
+              var text = document.createElement("span");
+              text.textContent = line.text;
+              li.appendChild(time);
+              li.appendChild(dot);
+              li.appendChild(text);
+              els.connHistory.appendChild(li);
+            });
+            els.connHistory.scrollTop = els.connHistory.scrollHeight;
+          }
         }
 
         function teardownPeer() {
@@ -764,7 +896,7 @@
         function peerUnavailable() {
           return typeof window.Peer === "undefined";
         }
-        var PEER_LOAD_ERROR = "接続用ライブラリ（PeerJS）を読み込めませんでした。ネットワークを確認して、ページを再読み込みしてください。";
+        var PEER_LOAD_ERROR = "接続の準備に失敗しました。ネットワークを確認して、ページを再読み込みしてください。";
 
         // ---- ICE設定 ----
         // PeerJS標準のTURNはUDP 3478のみで、UDPが塞がれた回線（厳しいNAT・
@@ -1031,14 +1163,10 @@
         }
         function hostConnStatus() {
           if (mode !== "host") return;
-          var names = brokerNames(mqttHostClients);
-          if (opponentConnected) {
-            setConnStatus("相手と接続中です" + (names ? "（中継ブローカー: " + names + "）" : ""));
-          } else if (pendingEntry()) {
-            setConnStatus("参加リクエストがあります。「参加を許可する」を押してください");
-          } else {
-            setConnStatus("参加待ち（中継ブローカー接続: " + (names || "接続中…") + "）");
-          }
+          if (opponentConnected) setConnStatus("相手とつながっています");
+          else if (pendingEntry()) setConnStatus("参加リクエストがあります。「参加を許可する」を押してください");
+          else setConnStatus("友達の参加を待っています");
+          renderConnPanel();
         }
 
         // 参加者エントリを確保する。needsApproval はリンクの秘密がない参加。
@@ -1055,6 +1183,9 @@
             }
             refreshPresence();
             diag("ホスト: 参加を検知（経路: " + via + (needsApproval ? "、秘密なし→許可待ち" : "、色: " + (entry.color ? colorName(entry.color) : "観戦")) + "）");
+            if (needsApproval) note("warn", "参加リクエストが届きました。「参加を許可する」を押してください");
+            else if (entry.color !== 0) note("ok", "友達が参加しました。対局開始です");
+            else note("info", "観戦者が入りました");
             toast(needsApproval ? "参加リクエストがあります" :
               entry.color !== 0 ? "友達が参加しました。対局開始です" : "観戦者が入りました");
             stateSeq++;
@@ -1069,6 +1200,7 @@
             entry.color = assignColor();
             refreshPresence();
             diag("ホスト: 秘密つき経路を確認、参加を自動許可（色: " + (entry.color ? colorName(entry.color) : "観戦") + "）");
+            note("ok", entry.color !== 0 ? "友達が参加しました。対局開始です" : "観戦者が入りました");
             stateSeq++;
             broadcast();
             hostConnStatus();
@@ -1080,6 +1212,7 @@
 
         function createRoom(attempt, keepCode) {
           attempt = attempt || 0;
+          if (attempt === 0) resetConnLog();
           teardownPeer();
           mode = "host"; myColor = 1;
           board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
@@ -1087,25 +1220,31 @@
           if (!keepCode || !roomCode) { roomCode = makeCode(); roomSecret = makeSecret(); }
           showRoom();
           els.statusText.textContent = "部屋を作っています…";
-          els.statusSub.textContent = "接続サーバーに登録しています";
+          els.statusSub.textContent = "少しお待ちください";
           setConnStatus("部屋を準備しています…");
           diag("ホスト: 部屋作成 部屋コード=" + roomCode + "（秘密つきリンクを発行）");
+          if (attempt === 0) note("trying", "部屋の準備をしています…");
           diag("ホスト: ブラウザ " + navigator.userAgent);
 
           if (peerUnavailable()) {
+            directState = "unavailable";
             diag("ホスト: PeerJSライブラリ未読込のためWebRTCは使えません。中継ブローカー経由のみで待受します");
+            note("warn", "直接接続は使えません。中継接続で友達を待ちます");
           } else {
             peer = new Peer(PEER_PREFIX + roomCode, peerOptions(false));
             var thisPeer = peer;
             peer.on("open", function (id) {
               if (peer !== thisPeer) return;
               diag("ホスト: PeerJS仲介サーバーに登録完了（" + id + "）");
+              if (directState !== "ok") directState = "waiting";
+              if (!roomReadyNoted) { roomReadyNoted = true; note("info", "部屋ができました。参加リンクを友達に送ってください"); }
               hostConnStatus();
               render();
             });
             peer.on("connection", function (conn) {
               diag("ホスト: WebRTC接続の試行を検知（相手ID: " + conn.peer + "）");
               conn.on("open", function () {
+                directState = "ok";
                 diag("ホスト: WebRTCデータ接続が開きました。helloを待っています");
               });
               conn.on("data", function (data) {
@@ -1136,14 +1275,14 @@
                 return;
               }
               if (attempt < 3) {
-                setConnStatus("接続サーバーにつながりにくいため、再試行しています…");
+                setConnStatus("準備に時間がかかっているため、もう一度試しています…");
                 setTimeout(function () {
                   if (mode === "host" && peer === thisPeer && !opponentConnected) createRoom(attempt + 1, true);
                 }, 1800);
                 return;
               }
               teardownPeer();
-              showLobby("部屋を作れませんでした（" + err.type + "）。ネットワークを確認して、もう一度お試しください。");
+              showLobby("部屋を作れませんでした。ネットワークを確認して、もう一度お試しください。");
             });
             peer.on("disconnected", function () {
               diag("ホスト: PeerJS仲介サーバーから切断、再接続を試します");
@@ -1155,7 +1294,15 @@
           MQTT_BROKERS.forEach(function (broker) {
             var client = mqttConnect(broker, makeClientId(), "ホスト中継", function (topic, msg) {
               onMqttGuestMessage(topic, msg);
-            }, function () { hostConnStatus(); }, function () { hostConnStatus(); });
+            }, function () {
+              if (!relayReadyNoted) { relayReadyNoted = true; note("ok", "中継接続の準備ができました"); }
+              hostConnStatus();
+            }, function () {
+              if (!mqttHostClients.some(function (c) { return c.connected; })) {
+                note("warn", "中継接続が切れました。再接続を試しています…");
+              }
+              hostConnStatus();
+            });
             client.subscribe(topicToHost());
             client.subscribe(codeTopicToHost());
             mqttHostClients.push(client);
@@ -1212,6 +1359,9 @@
           var entry = connections[id];
           if (entry.conn === conn) entry.conn = null;
           diag("ホスト: WebRTC経路が切れました" + (entry.mqttSeen ? "（中継経路は維持）" : ""));
+          if (entry.mqttSeen && entry.color !== 0 && !entry.pending) {
+            note("warn", "直接接続が切れました。中継接続で対局を続けます");
+          }
           if (!entry.mqttSeen || Date.now() - entry.lastSeen > 20000) onGuestLeave(id);
           else { hostConnStatus(); render(); }
         }
@@ -1221,8 +1371,12 @@
           if (!entry) return;
           delete connections[id];
           var wasOpponent = entry.color !== 0 && !entry.pending;
+          var wasPending = !!entry.pending;
           refreshPresence();
           diag("ホスト: 参加者が退出しました");
+          if (wasOpponent) note("warn", "相手が退出しました。新しい参加者を待っています");
+          else if (wasPending) note("info", "参加リクエストが取り消されました");
+          else note("info", "観戦者が退出しました");
           if (wasOpponent && !winner) toast("相手が退出しました。新しい参加者を待っています");
           stateSeq++;
           broadcast();
@@ -1301,6 +1455,7 @@
           entry.color = assignColor();
           refreshPresence();
           diag("ホスト: 参加を許可しました（色: " + (entry.color ? colorName(entry.color) : "観戦") + "）");
+          note("ok", entry.color !== 0 ? "参加を許可しました。対局開始です" : "観戦を許可しました");
           toast(entry.color !== 0 ? "友達が参加しました。対局開始です" : "観戦を許可しました");
           stateSeq++;
           broadcast();
@@ -1327,21 +1482,14 @@
         // ---- ゲスト ----
         // 直接接続（WebRTC）と中継ブローカー全経路を最初から並行して試し、
         // 最初に盤面が届いた経路で対局する。残りの経路は予備として維持する。
-        function guestPathsText() {
-          var paths = [];
-          if (hostConn && hostConn.open) paths.push("WebRTC");
-          var names = brokerNames(mqttGuestClients);
-          if (names) paths.push("中継: " + names);
-          return paths.join(" / ");
-        }
         function guestConnStatus() {
           if (mode !== "guest") return;
-          if (hostConnected) {
-            setConnStatus("接続中です（経路: " + (guestPathsText() || "確認中") + "）");
-          } else if (joining) {
+          if (hostConnected) setConnStatus("つながっています");
+          else if (joining) {
             var sec = Math.floor((Date.now() - joinStartedAt) / 1000);
-            setConnStatus("接続を試しています（" + sec + "秒経過、経路: " + (guestPathsText() || "まだなし") + "）");
+            setConnStatus("接続中…（" + sec + "秒）");
           }
+          renderConnPanel();
         }
 
         function sendToHost(obj) {
@@ -1379,6 +1527,7 @@
             hostConnected = false;
             joining = false;
             diag("ゲスト: ホストが部屋を閉じました");
+            note("error", "ホストが部屋を閉じました");
             setConnStatus("ホストが部屋を閉じました");
             render();
             return;
@@ -1405,11 +1554,16 @@
           if (first) {
             diag("ゲスト: 盤面を受信、接続成立（経路: " + via + "、色: " +
               (data.pending ? "許可待ち" : myColor ? colorName(myColor) : "観戦") + "）");
+            if (via === "WebRTC") directState = "ok";
+            note("ok", data.pending
+              ? "つながりました。ホストの許可を待っています"
+              : "つながりました（" + (via === "WebRTC" ? "直接接続" : "中継接続") + "）");
             if (via !== "WebRTC" && peer) {
               // 中継でつながったのでWebRTCの試行は止める
               clearTimeout(phaseTimer); phaseTimer = null;
               try { peer.destroy(); } catch (e) {}
               peer = null; hostConn = null;
+              directState = "stopped";
               diag("ゲスト: WebRTC試行を終了し、中継経路で対局します");
             }
             toast(data.pending ? "ホストの許可を待っています" : "部屋に参加しました");
@@ -1433,18 +1587,21 @@
           joinTimedOut = false; joinStartedAt = Date.now(); lastStateSeq = -1; lastStateAt = 0;
           guestClientId = makeClientId();
           els.roomError.hidden = true;
+          resetConnLog();
           showRoom();
           var session = ++joinSession;
           diag("ゲスト: 参加開始 部屋コード=" + roomCode + " 秘密=" + (roomSecret ? "あり（" + roomSecret.length + "文字）" : "なし"));
+          note("trying", "部屋に接続しています…");
           diag("ゲスト: ブラウザ " + navigator.userAgent);
           diag("ゲスト: オンライン状態 " + (navigator.onLine ? "online" : "offline"));
           if (!roomSecret) {
             diag("ゲスト: 警告 参加リンクの秘密部分が欠けています。メール等でリンクが切れた可能性があります。部屋コードのみの中継＋ホスト許可制で参加を試します");
+            note("warn", "参加リンクの一部が欠けているかもしれません。ホストの許可待ちになります");
             els.roomError.textContent = "参加リンクの一部が欠けている可能性があります（メール等で切れた場合）。このまま接続を試しますが、ホストの許可待ちになります。リンク全体をコピーしてブラウザのアドレス欄に貼り直すと確実です。";
             els.roomError.hidden = false;
           }
           els.statusText.textContent = "部屋に接続しています…";
-          els.statusSub.textContent = "部屋コード: " + roomCode + "（直接接続と中継4経路を並行して試しています）";
+          els.statusSub.textContent = "部屋コード: " + roomCode;
           guestConnStatus();
 
           // 中継ブローカー全経路を並行開始
@@ -1461,10 +1618,14 @@
               else if (msg.kind === "bye") handleGuestMessage({ type: "bye" }, "中継 " + c.name);
             }, function () {
               if (session !== joinSession) return;
+              if (!relayReadyNoted) { relayReadyNoted = true; note("ok", "中継接続が使えるようになりました"); }
               sendHello();
               guestConnStatus();
             }, function () {
               if (session !== joinSession) return;
+              if (!mqttGuestClients.some(function (c) { return c.connected; })) {
+                note("warn", "中継接続が切れました。再接続を試しています…");
+              }
               guestConnStatus();
             });
             client.subscribe(roomSecret ? topicToGuests() : codeTopicToGuests());
@@ -1479,7 +1640,9 @@
 
           // WebRTCも並行して試す
           if (peerUnavailable()) {
+            directState = "unavailable";
             diag("ゲスト: PeerJSライブラリ未読込のためWebRTCは使えません。中継経路のみで参加します");
+            note("warn", "直接接続は使えません。中継接続でつなぎます");
           } else {
             attemptWebRtc(session, 0);
           }
@@ -1490,7 +1653,8 @@
             if (!stateReceived && !joinTimedOut && Date.now() - joinStartedAt > 40000) {
               joinTimedOut = true;
               diag("ゲスト: 40秒経っても盤面が届いていません。試行は続けます");
-              els.roomError.textContent = "まだ接続できていません（試行は続けています）。ホストのタブが開いているか、参加リンク全体を開いているか確認してください。LINEなどアプリ内ブラウザの場合は、通常のブラウザで開き直してください。下の接続診断ログも確認できます。";
+              note("warn", "まだつながっていません。試し続けています…");
+              els.roomError.textContent = "まだ接続できていません（試行は続けています）。ホストのタブが開いているか、参加リンク全体を開いているか確認してください。LINEなどアプリ内ブラウザの場合は、通常のブラウザで開き直してください。下の「接続のようす」で状況を確認できます。";
               els.roomError.hidden = false;
               render();
             }
@@ -1498,6 +1662,7 @@
               hostConnected = false;
               joining = true;
               diag("ゲスト: ホストからの応答が途絶えました。再接続を試しています");
+              note("warn", "接続が切れました。再接続を試しています…");
               setConnStatus("接続が切れました。再接続を試しています…");
               render();
             }
@@ -1507,6 +1672,7 @@
         function attemptWebRtc(session, attempt) {
           if (session !== joinSession || stateReceived) return;
           var relayOnly = attempt === 1;
+          directState = "trying";
           diag("ゲスト: WebRTC " + (relayOnly ? "中継サーバー経由（TURN強制）" : "直接接続") + "を試行");
           peer = new Peer(peerOptions(relayOnly));
           var thisPeer = peer;
@@ -1517,6 +1683,7 @@
             var conn = hostConn;
             conn.on("open", function () {
               if (session !== joinSession) return;
+              directState = "ok";
               diag("ゲスト: WebRTCデータ接続が開きました。hello送信");
               sendHello();
               guestConnStatus();
@@ -1526,6 +1693,7 @@
             });
             conn.on("close", function () {
               diag("ゲスト: WebRTC接続が閉じました");
+              if (directState === "ok" && !stateReceived) directState = "failed";
               if (hostConn === conn) hostConn = null;
               guestConnStatus();
             });
@@ -1554,6 +1722,10 @@
             if (session !== joinSession || stateReceived) return;
             if (hostConn && hostConn.open) return; // 開いているなら維持
             diag("ゲスト: WebRTC " + (relayOnly ? "中継経由" : "直接接続") + "は時間内に開きませんでした");
+            if (attempt !== 0) {
+              directState = "failed";
+              note("warn", "直接接続はつながりませんでした。中継接続で試し続けています");
+            }
             if (hostConn) { try { hostConn.close(); } catch (e) {} hostConn = null; }
             if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
             if (attempt === 0) {
@@ -1589,6 +1761,7 @@
           if (e.key === "Enter") joinFromInput();
         });
         els.localBtn.addEventListener("click", function () {
+          resetConnLog();
           teardownPeer();
           mode = "local"; myColor = 0; roomCode = "";
           board = emptyBoard(); turn = 1; winner = 0; winLine = []; lastMove = null;
@@ -1612,8 +1785,10 @@
         });
         els.approveBtn.addEventListener("click", approvePending);
         els.copyDiagBtn.addEventListener("click", function () {
-          var text = diagLines.join("\n");
-          function done() { toast("診断ログをコピーしました"); }
+          var text = "接続のようす\n" +
+            friendlyLines.map(function (line) { return "[" + line.time + "] " + line.text; }).join("\n") +
+            "\n\n詳しい診断情報\n" + diagLines.join("\n");
+          function done() { toast("接続ログをコピーしました"); }
           function fallback() {
             var ta = document.createElement("textarea");
             ta.value = text;
@@ -1654,30 +1829,6 @@
           } else fallback();
         });
 
-        els.downloadBtn.addEventListener("click", function () {
-          // 現在のページそのものを index.html として保存する（初期化処理で状態はリセットされる）
-          var clone = document.documentElement.cloneNode(true);
-          var boardClone = clone.querySelector("#board");
-          if (boardClone) boardClone.innerHTML = "";
-          var connClone = clone.querySelector("#connStatus");
-          if (connClone) connClone.textContent = "";
-          var diagClone = clone.querySelector("#diagLog");
-          if (diagClone) diagClone.textContent = "まだ接続を試していません";
-          var toastClone = clone.querySelector("#toast");
-          if (toastClone) { toastClone.textContent = ""; toastClone.className = ""; }
-          clone.querySelectorAll("input").forEach(function (input) { input.removeAttribute("value"); });
-          var html = "<!doctype html>\n" + clone.outerHTML;
-          var blob = new Blob([html], { type: "text/html;charset=utf-8" });
-          var url = URL.createObjectURL(blob);
-          var a = document.createElement("a");
-          a.href = url;
-          a.download = "index.html";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-          toast("index.html をダウンロードしました");
-        });
 
         // ---- 起動 ----
         buildBoard();
